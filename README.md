@@ -1,6 +1,6 @@
 # Bank Customer Churn: A Retention Decision
 
-End-to-end churn project: business-first EDA, evidence-driven feature engineering, leak-proof resampling, 9-model benchmark, XGBoost tuning, and a **cost-based contact cutoff** that respects call-centre capacity.
+End-to-end churn project: business-first EDA in SQL and notebooks, evidence-driven feature engineering, leak-proof resampling, 9-model benchmark, XGBoost tuning, and a **cost-based contact cutoff** that respects call-centre capacity.
 
 **Live demo:** [huggingface.co/spaces/Zainch032/Bank_Churn](https://huggingface.co/spaces/Zainch032/Bank_Churn)
 
@@ -29,6 +29,7 @@ A model is only useful if three questions are answered first:
 | Step | Business reason |
 |---|---|
 | Data quality check (0 duplicates, 0 missing) | A retention list built on bad rows wastes call-centre budget |
+| Same checks in SQL (`sql/Bank_Churn_SQL.sql`) | A retention lead can rerun the rates and the call lists without opening a notebook |
 | Drop `RowNumber`, `CustomerId`, `Surname` | Identifiers let a model memorise people instead of learning patterns |
 | Test every attribute against churn | Drop anything that does not change who gets contacted |
 | Engineer only what EDA proved | The product cliff and the Germany–balance pocket are not linear |
@@ -51,6 +52,8 @@ A model is only useful if three questions are answered first:
 | **Sharpest pocket** | Women over 41 with a balance: **51.8%** churn, 1,012 customers (10% of book), ~26% of all churners | Cover the whole over-41-with-balance list, applied evenly |
 
 **Little or no signal:** credit score (652 vs 645 avg), estimated salary (churn 19.3–21.9% across deciles; Mann-Whitney p = 0.23), credit-card ownership (~20% either way) and tenure (churn roughly 17–23% by year). These are not used as targeting rules.
+
+The rates in this table are the output of `sql/Bank_Churn_SQL.sql` (Q3–Q14) and of notebook 01. SQL is the queryable version; the notebook adds the distribution plots and the Mann-Whitney test.
 
 ---
 
@@ -105,6 +108,38 @@ Of 2,037 exits and ~$186M in deposits:
 
 The model does not replace these segments. It **ranks inside them**, so a team that can contact only 30% of the book calls the highest expected-loss customers first. Measure each offer against a holdout group and stop it if it does not beat the holdout.
 
+Q16–Q20 in the SQL script turn those priorities into named lists: where the deposits left, who should be offered a second product, the largest lost balance in each country, inactive customers to call first, and current over-41 customers above their country's average balance.
+
+---
+
+## SQL
+
+`sql/Bank_Churn_SQL.sql` is MySQL 8. It loads the Kaggle file, rebuilds the five notebook-02 features, and answers the same business questions as the EDA. `AVG(Exited)` is the churn rate.
+
+The script does four things, in order:
+
+1. Creates `bank_churn.churn` and loads `Churn_Modelling.csv` (`LOAD DATA INFILE`, header skipped, empty fields stored as `NULL`).
+2. Creates `v_features` with `Zero_Balance`, `Balance_Salary_Ratio`, `Products_Bucket`, `Age_Inactive`, and `Germany_HighBal`. The Germany flag uses **97,198.54**, the median balance from notebook 02.
+3. Checks quality (Q1–Q2), then the segment rates (Q3–Q14).
+4. Builds the contact lists (Q15–Q20).
+
+| Queries | Question | Result the README uses |
+|---|---|---|
+| Q1–Q2 | Duplicates and nulls | 0 duplicate rows, 0 missing values |
+| Q3–Q4 | Size of the book, leavers vs stayers | 20.4% churn, ~$186M, older and higher-balance leavers |
+| Q5–Q8 | Gender, activity, card, country, products | 25.1% vs 16.5%; 26.9% vs 14.3%; card is flat; Germany 32.4%; 2 products safest |
+| Q9–Q13 | Age, balance, the sharp pocket, salary, tenure | 39.9% vs 11.1%; women over 41 with a balance at 51.8%; salary flat; leavers hold more at every tenure |
+| Q14–Q15 | Country × products, and the engineered flags | 4-product customers all left; 3+ products with Germany high balance at 92.2% |
+| Q16–Q20 | Who to call | Lost deposits by country and product, second-product offers, largest exit per country, top inactive balances, over-41 priority list |
+
+Q17 keeps only countries whose churn is above the book rate (20.4%), one product, balance above the book average, and customers who have **not** left. Q19 ranks inactive stayers by balance inside each country. Q20 compares each customer's balance with their own country's average, not the global average.
+
+```sql
+SOURCE sql/Bank_Churn_SQL.sql;
+```
+
+`LOAD DATA` needs the CSV in the server's secure upload directory. The script points at the default MySQL 8.0 path on Windows (`C:/ProgramData/MySQL/MySQL Server 8.0/Uploads/Churn_Modelling.csv`). Copy `data/Churn_Modelling.csv` there, or change that path, and enable `local_infile` if the server rejects the load. Re-running the file drops `v_features` and `churn` and loads a fresh copy.
+
 ---
 
 ## Project Structure
@@ -114,6 +149,8 @@ bank-churn-predictor/
 ├── data/
 │   ├── Churn_Modelling.csv       # Original Kaggle dataset
 │   └── Cleaned_data.csv          # Exported modelling columns
+├── sql/
+│   └── Bank_Churn_SQL.sql        # Load, feature view, EDA, contact lists
 ├── notebook/
 │   ├── 01_Data_Cleaning_EDA.ipynb
 │   ├── 02_Feature_Engineering.ipynb
@@ -167,7 +204,7 @@ Notebook 3 performs a 40-candidate, five-fold randomized search and can take sev
 
 | Category | Tools |
 |---|---|
-| Data & ML | pandas · numpy · scikit-learn · imbalanced-learn · XGBoost · SciPy |
+| Data & ML | pandas · numpy · scikit-learn · imbalanced-learn · XGBoost · SciPy · MySQL 8 |
 | Visualization | matplotlib · seaborn |
 | Backend | FastAPI · Uvicorn · Pydantic |
 | Frontend | HTML · CSS · Vanilla JS |
